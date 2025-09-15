@@ -1,0 +1,30 @@
+services:
+  api:
+    image: ghcr.io/${GITHUB_REPOSITORY}/api:${GITHUB_SHA}
+    container_name: devops-api-prod
+    restart: unless-stopped
+    depends_on:
+      - db
+    env_file:
+      - .env.prod
+
+  db:
+    image: postgres:15-alpine
+    container_name: devops-db-prod
+    restart: unless-stopped
+    env_file:
+      - .env.prod
+    volumes:
+      - pgdata-prod:/var/lib/postgresql/data
+
+  nginx:
+    image: ghcr.io/${GITHUB_REPOSITORY}/nginx:${GITHUB_SHA}
+    container_name: devops-nginx-prod
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - api
+
+volumes:
+  pgdata-prod:

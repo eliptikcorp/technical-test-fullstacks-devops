@@ -1,0 +1,20 @@
+groups:
+  - name: api-alerts
+    rules:
+      - alert: ApiDown
+        expr: up{job="api-metrics"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API is down"
+          description: "Prometheus could not scrape the API endpoint for over 1 minute."
+
+      - alert: HighRequestLatency
+        expr: http_request_duration_ms_sum{job="api-metrics"} / http_request_duration_ms_count{job="api-metrics"} > 500
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High API request latency"
+          description: "The average request latency is above 500ms for over 5 minutes."
