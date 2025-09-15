@@ -1,72 +1,84 @@
 # Projet de Test Technique DevOps
 
-Ce projet met en place une chaîne CI/CD complète pour une application Node.js, incluant la dockerisation, l'intégration continue, un déploiement simulé et une stack d'observabilité.
+Ce projet met en place une chaîne CI/CD complète pour une application Node.js, incluant la dockerisation, l'intégration continue, un déploiement simulé et une stack d'observabilité entièrement automatisée.
 
-## Démarrage Local
+## Démarrage pour le Développement Local
 
-1.  **Pré-requis** : Docker et Docker Compose doivent être installés.
-2.  **Configuration** : Copiez `env.example` vers `.env` et remplissez les variables d'environnement.
-3.  **Lancement** : Exécutez la commande suivante à la racine du projet :
+1.  **Pré-requis** : Docker et Docker Compose doivent être installés sur votre machine.
+2.  **Configuration** :
+    - Copiez le fichier d'exemple `env.example` et renommez-le en `.env`.(assurez-vous d'être dans le répertoire devops/starter).
+    - Remplissez les variables d'environnement dans `.env` avec les valeurs pour le développement (par exemple, `POSTGRES_PASSWORD=password`).
+3.  **Lancement** : Exécutez la commande suivante à la racine du projet : (toujours dans le répertoire devops/starter).
     ```bash
     docker-compose up --build -d
     ```
 4.  **Accès aux services** :
-    - **API (via Nginx)** : [http://localhost:8080](http://localhost:8080)
+    - **API (via Nginx)** : [http://localhost:8080/ping](http://localhost:8080/ping)
     - **Grafana** : [http://localhost:4000](http://localhost:4000) (login: `admin`/`admin`)
     - **Prometheus** : [http://localhost:9090](http://localhost:9090)
 
 ---
 
-## Section Observabilité
+## Chaîne CI/CD (GitHub Actions)
 
-Notre stack d'observabilité est composée de **Prometheus** pour la collecte de métriques et de **Grafana** pour la visualisation et l'alerting.
+Le projet intègre un workflow d'intégration et de déploiement continus (`.github/workflows/ci.yml`) qui se déclenche à chaque Pull Request vers les branches `main` ou `develop`.
 
-### Configuration du Dashboard Grafana
+### Étapes du Pipeline
 
-Pour visualiser l'état de notre application, suivez ces étapes pour créer un dashboard minimal :
+1.  **Lint & Test** : Le code est vérifié avec ESLint et les tests unitaires sont exécutés.
+2.  **Build Docker Images** : Si les tests passent, les images Docker pour l'API et Nginx sont construites et poussées vers le GitHub Container Registry (ghcr.io).
+3.  **Vulnerability Scan** : L'image de l'API est scannée avec Trivy pour détecter les vulnérabilités critiques ou hautes.
+4.  **Simulate Deployment** : Le déploiement simulé est exécuté via le script `deploy_local.sh`.
 
-1.  **Accédez à Grafana** sur [http://localhost:4000](http://localhost:4000).
-2.  **Ajoutez la source de données Prometheus** :
+### Configuration des Secrets pour le Déploiement
 
-    - Allez dans `Configuration (roue crantée) > Data Sources > Add data source`.
-    - Choisissez **Prometheus**.
-    - Dans le champ URL, entrez `http://prometheus:9090`.
-    - Cliquez sur `Save & Test`.
+Pour que le pipeline puisse se déployer, vous devez configurer les secrets suivants dans les paramètres de votre dépôt GitHub (`Settings > Secrets and variables > Actions`) :
 
-3.  **Créez un nouveau Dashboard** :
+- `DATABASE_URL`: La chaîne de connexion complète (ex: `postgres://user:prod_password@db:5432/devopsdb`)
+- `PORT`: Le port de l'API (ex: `3000`)
+- `POSTGRES_USER`: L'utilisateur de la base de données de production.
+- `POSTGRES_PASSWORD`: Le mot de passe de la base de données de production.
+- `POSTGRES_DB`: Le nom de la base de données de production.
 
-    - Allez dans `Dashboards > New > New Dashboard > Add a new panel`.
-    - Voici quelques requêtes PromQL (Prometheus Query Language) utiles pour surveiller l'application :
+Le workflow utilise ces secrets pour générer un fichier `.env.prod` au moment du déploiement, garantissant qu'aucun secret n'est stocké en clair dans le code.
 
-      - **CPU Usage (Container)** :
-        `rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_service="api"}[1m]) * 100`
+---
 
-      - **Memory Usage (Container)** :
-        `container_memory_usage_bytes{container_label_com_docker_compose_service="api"}`
+## Déploiement Simulé
 
-      - **API Uptime** :
-        `up{job="api-metrics"}` (affiche 1 si l'instance est UP, 0 si DOWN).
+La stratégie de déploiement imite les bonnes pratiques de production en utilisant des releases immuables et des bascules atomiques.
 
-      - **Taux de requêtes HTTP (par seconde)** :
-        `rate(http_requests_total[5m])` _(Nécessiterait d'instrumenter le code de l'API avec un compteur custom, mais `prom-client` le fait implicitement pour certaines métriques)_.
+- **Script de Déploiement (`scripts/deploy_local.sh`)** :
 
-### Règles d'Alerte Critiques
+  1.  Crée un répertoire de release unique (ex: `deploy/releases/20230915123000/`).
+  2.  Génère un `manifest.json` avec les informations du build (commit SHA, date).
+  3.  Démarre les conteneurs avec le `docker-compose.yml` de production.
+  4.  Met à jour un lien symbolique `deploy/current` pour pointer vers la nouvelle release de manière instantanée.
 
-Les alertes seraient configurées dans Prometheus (via des fichiers de règles) ou directement dans Grafana. Voici les règles essentielles à mettre en place :
+- **Script de Rollback (`scripts/rollback.sh`)** :
 
-- **`ApiDown`**
+  1.  Identifie la version précédente.
+  2.  Met à jour le lien symbolique `deploy/current` pour pointer vers cette ancienne version.
+  3.  Redémarre les services Docker avec la configuration de la version précédente.
 
-  - **Condition** : `up{job="api-metrics"} == 0`
-  - **Description** : L'API ne répond plus au scraping de Prometheus. C'est une alerte de haute criticité.
+---
 
-- **`HighErrorRate`**
+## Observabilité (Prometheus & Grafana)
 
-  - **Condition** : `(sum(rate(http_requests_total{status_code=~"5.."}[5m])) / sum(rate(http_requests_total[5m]))) > 0.05`
-  - **Description** : Plus de 5% des requêtes sur les 5 dernières minutes résultent en une erreur 5xx.
+La stack d'observabilité est **entièrement automatisée** grâce au provisioning.
 
-- **`HighRequestLatency`**
-  - **Condition** : `histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le)) > 0.5`
-  - **Description** : Le 95ème percentile du temps de réponse des requêtes dépasse 500ms.
+### Provisioning Automatique
+
+Au premier `docker-compose up`, Grafana va automatiquement :
+
+1.  **Configurer Prometheus comme source de données** (via `grafana/provisioning/datasources/datasource.yml`).
+2.  **Importer un dashboard pré-configuré** pour Node.js (via `grafana/provisioning/dashboards/nodejs.json`).
+
+**Aucune configuration manuelle n'est requise.** Vous pouvez directement accéder au dashboard sur [http://localhost:4000](http://localhost:4000).
+
+### Alerting Automatique
+
+Les règles d'alerte critiques sont définies en tant que code dans `prometheus/alert.rules.yml` et chargées automatiquement par Prometheus au démarrage.
 
 ### Playbook de Réaction (Procédure en cas d'alerte)
 
@@ -80,10 +92,10 @@ Les alertes seraient configurées dans Prometheus (via des fichiers de règles) 
       2.  Notifier l'équipe de développement avec les logs de l'erreur.
     - **Post-mortem** : Analyser la cause racine (ex: fuite mémoire, crash de l'application) et créer un ticket pour un correctif.
 
-2.  **Alerte `HighErrorRate` ou `HighRequestLatency` reçue :**
+2.  **Alerte `HighRequestLatency` reçue :**
+
     - **Diagnostic** :
-      1.  Inspecter les dashboards Grafana pour corréler la hausse d'erreurs/latence avec d'autres métriques (CPU, mémoire).
+      1.  Inspecter le dashboard Grafana pour corréler la hausse de latence avec d'autres métriques (CPU, mémoire).
       2.  Analyser les logs de l'API pour identifier des messages d'erreur spécifiques.
     - **Résolution** :
-      1.  Si l'incident est lié à la dernière release, déclencher le **rollback** : `./scripts/rollback.sh`.
-      2.  Si c'est un problème de charge, envisager un scaling horizontal (non applicable dans ce setup, mais c'est la procédure standard).
+      1.  Si l'incident est lié à la dernière release, déclencher le **rollback**.

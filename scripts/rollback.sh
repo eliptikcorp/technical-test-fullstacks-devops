@@ -1,11 +1,11 @@
 #!/bin/bash
 set -e
 
-# --- Variables ---
+#  Variables 
 RELEASES_DIR="deploy/releases"
 CURRENT_SYMLINK="deploy/current"
 
-# --- Vérification des releases existantes ---
+#  Vérification des releases existantes 
 if [ ! -d "$RELEASES_DIR" ] || [ -z "$(ls -A $RELEASES_DIR)" ]; then
   echo "No releases found. Cannot rollback."
   exit 1
@@ -24,15 +24,15 @@ fi
 echo "Current release: $CURRENT_RELEASE"
 echo "Rolling back to previous release: $PREVIOUS_RELEASE"
 
-# --- Bascule Atomique (Symlink) vers la version précédente ---
+#  Bascule (Symlink) vers la version précédente 
 ln -sfn $RELEASES_DIR/$PREVIOUS_RELEASE $CURRENT_SYMLINK
 
-# --- Redémarrage des services avec la configuration de la release précédente ---
+#  Redémarrage des services avec la configuration de la release précédente 
 echo "Restarting services with the previous configuration..."
 docker-compose -f $CURRENT_SYMLINK/docker-compose.yml --project-name devops-prod up -d
 
 echo "Rollback successful! Current release is now $PREVIOUS_RELEASE"
 
-# --- Optionnel: Nettoyage de la release défectueuse ---
-# echo "Cleaning up the failed release: $CURRENT_RELEASE"
-# rm -rf $RELEASES_DIR/$CURRENT_RELEASE
+# Optionnel: Nettoyage de la release défectueuse
+echo "Cleaning up the failed release: $CURRENT_RELEASE"
+rm -rf $RELEASES_DIR/$CURRENT_RELEASE
